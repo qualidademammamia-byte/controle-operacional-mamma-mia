@@ -1,5 +1,5 @@
 /**
- * MAMMA MIA CONTROLE OPERACIONAL — js/app.js (v15: tela Receitas da Qualidade)
+ * MAMMA MIA CONTROLE OPERACIONAL — js/app.js (v16: PDF de cada receita)
  * ------------------------------------------------------------------
  * Telas e lógica do app (sem build: a Vercel publica este arquivo direto).
  *
@@ -13,6 +13,7 @@
  *   fila de verificação · NCs · avançar NC (Qualidade, v6)
  *   gerar PDF por ficha e mês (Qualidade, v7)
  *   BPF da produção usa a mesma tela de checklist do monitoramento (v8)
+ *   receitas da cocção (Qualidade, v15) com PDF de cada receita (v16)
  *
  * A cocção precisa de internet: cada nova medição depende da anterior,
  * por isso ela não entra na fila offline.
@@ -1950,6 +1951,7 @@
       .filter(function (u, i, l) { return l.indexOf(u) === i; });
     const qtd = function (n) { return String(Math.round(Number(n) * 1000) / 1000).replace('.', ','); };
     const semAcento = function (t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(); };
+    const pdfs = {};   // id_registro -> { url, nome } gerados nesta tela
 
     function cartao(r) {
       const sit = SITUACAO[r.situacao] || [r.situacao, ''];
@@ -1987,7 +1989,34 @@
             '</div>';
         });
       }
+      h += '<div style="margin-top:14px">' + blocoPdf(r.id_registro) + '</div>';
       return h + '</details>';
+    }
+
+    function blocoPdf(id) {
+      const g = pdfs[id];
+      return '<div class="bloco-pdf" data-id="' + esc(id) + '">' +
+        (g
+          ? '<p class="sub" style="font-size:14px;margin:0 0 8px">PDF pronto: ' + esc(g.nome) + '</p>' +
+            '<a class="btn btn-principal" style="margin:0" href="' + esc(g.url) + '" target="_blank" rel="noopener">Abrir PDF</a>'
+          : '<button type="button" class="btn btn-secundario btn-pdf-receita" style="margin:0" data-id="' + esc(id) + '">📄 PDF desta receita</button>' +
+            '<div class="msg-pdf"></div>') +
+        '</div>';
+    }
+
+    async function gerarPdf(botao) {
+      const id = botao.getAttribute('data-id');
+      const bloco = botao.closest('.bloco-pdf');
+      travarBotao(botao, 'Gerando PDF… (pode levar alguns segundos)');
+      try {
+        const r = await api('gerarPdfReceita', { id_registro: id });
+        pdfs[id] = { url: r.url, nome: r.nome };
+        bloco.outerHTML = blocoPdf(id);
+      } catch (e) {
+        destravarBotao(botao);
+        const msg = bloco.querySelector('.msg-pdf');
+        if (msg) msg.innerHTML = aviso('erro', e.message);
+      }
     }
 
     function desenhar() {
@@ -2020,6 +2049,10 @@
       });
     });
     $('#busca-receita').addEventListener('input', function () { filtro.busca = this.value; desenhar(); });
+    $('#lista-receitas').addEventListener('click', function (ev) {
+      const b = ev.target.closest('.btn-pdf-receita');
+      if (b && !b.disabled) gerarPdf(b);
+    });
     desenhar();
   };
 
