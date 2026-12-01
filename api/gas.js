@@ -1,5 +1,5 @@
 /**
- * MAMMA MIA CONTROLE OPERACIONAL — api/gas.js (Entrega 4)
+ * MAMMA MIA CONTROLE OPERACIONAL — api/gas.js (v2: espera até 55 s)
  * ------------------------------------------------------------------
  * Proxy da Vercel entre o app (navegador) e o Apps Script.
  *
@@ -12,9 +12,14 @@
  * VARIÁVEIS DE AMBIENTE (Vercel > Settings > Environment Variables)
  *   GAS_URL      URL do app da web do Apps Script (termina em /exec)
  *   GAS_API_KEY  chave gerada pela função gerarChaveApi
+ *
+ * v2: o Apps Script às vezes demora (PDF, partida a frio do Google). O proxy
+ * agora espera até 55 s antes de desistir, e a função pode rodar até 60 s.
  */
 
-const TIMEOUT_MS = 25000;
+export const config = { maxDuration: 60 };
+
+const TIMEOUT_MS = 55000;
 const TAMANHO_MAX_BYTES = 4 * 1024 * 1024; // limite de corpo das funções da Vercel é 4,5 MB
 
 export default async function handler(req, res) {
