@@ -1,5 +1,5 @@
 /**
- * MAMMA MIA CONTROLE OPERACIONAL — js/app.js (v16: PDF de cada receita)
+ * MAMMA MIA CONTROLE OPERACIONAL — js/app.js (v17: nova versão da receita pela Qualidade)
  * ------------------------------------------------------------------
  * Telas e lógica do app (sem build: a Vercel publica este arquivo direto).
  *
@@ -14,6 +14,7 @@
  *   gerar PDF por ficha e mês (Qualidade, v7)
  *   BPF da produção usa a mesma tela de checklist do monitoramento (v8)
  *   receitas da cocção (Qualidade, v15) com PDF de cada receita (v16)
+ *   nova versão da receita, mudança autorizada pela Qualidade (v17)
  *
  * A cocção precisa de internet: cada nova medição depende da anterior,
  * por isso ela não entra na fila offline.
@@ -1945,7 +1946,8 @@
     const SITUACAO = {
       APROVADA: ['Aprovada', 'feito'],
       EM_CONFERENCIA: ['Em conferência', 'aguardando'],
-      DESCARTADA: ['Descartada', 'pendente']
+      DESCARTADA: ['Descartada', 'pendente'],
+      SUBSTITUIDA: ['Substituída', 'pendente']
     };
     const unidades = dados.receitas.map(function (r) { return r.id_unidade; })
       .filter(function (u, i, l) { return l.indexOf(u) === i; });
@@ -1958,7 +1960,8 @@
       let h = '<details class="card receita" style="padding:14px 16px">' +
         '<summary style="cursor:pointer;list-style:none">' +
         '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">' +
-        '<div><div style="font-weight:700;font-size:17px">' + esc(r.preparacao) + '</div>' +
+        '<div><div style="font-weight:700;font-size:17px">' + esc(r.preparacao) +
+        (r.versao > 1 ? ' <span style="font-weight:600;font-size:13px;color:var(--suave,#666)">v' + r.versao + '</span>' : '') + '</div>' +
         '<div class="sub" style="margin:4px 0 0;font-size:14px">' + esc(r.id_unidade) + ' · ' + r.itens.length + ' ingrediente(s)' +
         (r.vigente ? ' · ' + r.producoes + ' produção(ões) · próxima conferência ' + esc(r.proxima) : '') + '</div></div>' +
         '<span class="etiqueta ' + sit[1] + '" style="white-space:nowrap">' + sit[0] + '</span></div></summary>';
@@ -1973,7 +1976,8 @@
 
       h += '<p class="sub" style="font-size:14px;margin:10px 0 0">Descrita por ' + esc(r.descrita_por) + ' em ' + esc(r.descrita_em) +
         (r.verificada_por ? '<br>' + (r.situacao === 'DESCARTADA' ? 'Descartada' : 'Aprovada') + ' por ' + esc(r.verificada_por) + ' em ' + esc(r.verificada_em) : '') +
-        (r.observacao ? '<br>Obs.: ' + esc(r.observacao) : '') + '</p>';
+        (r.observacao ? '<br>Obs.: ' + esc(r.observacao) : '') +
+        (r.motivo ? '<br>Mudança (v' + r.versao + '): ' + esc(r.motivo) : '') + '</p>';
 
       h += '<div style="margin-top:12px;font-weight:600">Conferências (' + r.conferencias.length + ')</div>';
       if (!r.conferencias.length) {
@@ -1990,6 +1994,9 @@
         });
       }
       h += '<div style="margin-top:14px">' + blocoPdf(r.id_registro) + '</div>';
+      if (r.vigente) {
+        h += '<button type="button" class="btn btn-secundario btn-nova-versao" style="margin:8px 0 0" data-id="' + esc(r.id_registro) + '">✏️ Nova versão da receita</button>';
+      }
       return h + '</details>';
     }
 
@@ -2024,11 +2031,11 @@
         return (!filtro.unidade || r.id_unidade === filtro.unidade) &&
           (!filtro.busca || semAcento(r.preparacao).indexOf(semAcento(filtro.busca)) !== -1);
       });
-      const ativas = lista.filter(function (r) { return r.situacao !== 'DESCARTADA'; });
-      const descartadas = lista.filter(function (r) { return r.situacao === 'DESCARTADA'; });
+      const ativas = lista.filter(function (r) { return r.situacao !== 'DESCARTADA' && r.situacao !== 'SUBSTITUIDA'; });
+      const descartadas = lista.filter(function (r) { return r.situacao === 'DESCARTADA' || r.situacao === 'SUBSTITUIDA'; });
       $('#lista-receitas').innerHTML =
         (ativas.length ? ativas.map(cartao).join('') : '<p class="sub">Nenhuma receita' + (filtro.busca || filtro.unidade ? ' com esse filtro' : ' registrada ainda') + '.</p>') +
-        (descartadas.length ? '<h2>Descartadas</h2>' + descartadas.map(cartao).join('') : '');
+        (descartadas.length ? '<h2>Histórico (substituídas e descartadas)</h2>' + descartadas.map(cartao).join('') : '');
     }
 
     app.innerHTML = '<h1>Receitas</h1>' +
@@ -2052,8 +2059,101 @@
     $('#lista-receitas').addEventListener('click', function (ev) {
       const b = ev.target.closest('.btn-pdf-receita');
       if (b && !b.disabled) gerarPdf(b);
+      const nv = ev.target.closest('.btn-nova-versao');
+      if (nv) {
+        const r = dados.receitas.filter(function (x) { return String(x.id_registro) === nv.getAttribute('data-id'); })[0];
+        if (r) ir('novaVersaoReceita', { receita: r });
+      }
     });
     desenhar();
+  };
+
+  // =================================================================
+  // TELA: NOVA VERSÃO DA RECEITA (Qualidade, v17)
+  // =================================================================
+
+  TELAS.novaVersaoReceita = function (p) {
+    const r = p.receita;
+    const unidades = ['KG', 'G', 'L', 'ML', 'UN', 'PAC', 'CX'];
+    const idCliente = uuid();
+    const qtdBR = function (n) { return String(Math.round(Number(n) * 1000) / 1000).replace('.', ','); };
+
+    function selUnidade(valor) {
+      return '<select class="un">' + unidades.map(function (u) {
+        return '<option' + (u === valor ? ' selected' : '') + '>' + u + '</option>';
+      }).join('') + '</select>';
+    }
+    function linha(i) {
+      i = i || {};
+      return '<div class="linha-ing">' +
+        '<input class="nome" placeholder="Ingrediente" autocapitalize="characters" autocomplete="off" value="' + esc(i.ingrediente || '') + '">' +
+        '<input class="qtd" inputmode="decimal" placeholder="Qtd" autocomplete="off" value="' + (i.quantidade ? esc(qtdBR(i.quantidade)) : '') + '">' +
+        selUnidade(i.unidade || 'KG') +
+        '<button type="button" class="tirar" aria-label="Tirar linha">×</button></div>';
+    }
+
+    app.innerHTML = '<style>' +
+      '.linha-ing{display:grid;grid-template-columns:1fr 78px 72px 36px;gap:6px;margin-bottom:8px;align-items:center}' +
+      '.linha-ing input,.linha-ing select{min-height:46px;font-size:16px;padding:6px 8px;border:1px solid var(--borda,#ddd);border-radius:10px;width:100%;box-sizing:border-box;background:#fff}' +
+      '.linha-ing .tirar{min-height:46px;border:0;background:transparent;font-size:24px;color:var(--vermelho,#b3261e)}' +
+      '</style>' +
+      '<h1>Nova versão da receita</h1>' +
+      '<p class="sub"><strong>' + esc(r.preparacao) + '</strong> · ' + esc(r.id_unidade) + ' · hoje na versão ' + (r.versao || 1) + '. ' +
+      'Ajuste os ingredientes de <strong>1 batida</strong>. A nova versão já vale como aprovada pela Qualidade, ' +
+      'a contagem de produções recomeça e os Custos são atualizados.</p>' +
+      '<div id="msg"></div>' +
+      '<div class="card"><div id="linhas">' + r.itens.map(linha).join('') + '</div>' +
+      '<button type="button" class="btn btn-secundario" id="btn-mais">+ Ingrediente</button></div>' +
+      '<div class="campo"><label for="motivo">Motivo da mudança (obrigatório)</label>' +
+      '<textarea id="motivo" placeholder="Ex.: correção do pimentão (2,6 kg, não 2600 kg); troca de fornecedor; ajuste autorizado pela gerência"></textarea></div>' +
+      '<div class="campo"><label for="obs-nv">Observação (opcional)</label><textarea id="obs-nv"></textarea></div>' +
+      '<button class="btn btn-principal" id="btn-salvar">Salvar nova versão</button>';
+
+    $('#btn-mais').addEventListener('click', function () {
+      $('#linhas').insertAdjacentHTML('beforeend', linha());
+      const ls = $$('#linhas .linha-ing');
+      ls[ls.length - 1].querySelector('.nome').focus();
+    });
+    $('#linhas').addEventListener('click', function (ev) {
+      if (ev.target.classList.contains('tirar')) ev.target.parentNode.remove();
+    });
+    $('#linhas').addEventListener('input', function (ev) {
+      if (ev.target.classList.contains('qtd')) ev.target.value = ev.target.value.replace(/[^0-9.,]/g, '').replace('.', ',');
+    });
+
+    function numero(texto) {
+      const t = String(texto || '').trim().replace(',', '.');
+      return t === '' ? null : Number(t);
+    }
+
+    const botao = $('#btn-salvar');
+    botao.addEventListener('click', async function () {
+      const itens = $$('#linhas .linha-ing').map(function (l) {
+        return { ingrediente: l.querySelector('.nome').value.trim(), quantidade: numero(l.querySelector('.qtd').value), unidade: l.querySelector('.un').value };
+      }).filter(function (i) { return i.ingrediente || i.quantidade; });
+      const motivo = $('#motivo').value.trim();
+      let erro = '';
+      if (!itens.length) erro = 'Informe os ingredientes da receita.';
+      itens.forEach(function (i) {
+        if (!erro && !i.ingrediente) erro = 'Falta o nome de um ingrediente.';
+        if (!erro && !(i.quantidade > 0)) erro = i.ingrediente + ': informe a quantidade.';
+      });
+      if (!erro && !motivo) erro = 'Informe o motivo da mudança.';
+      if (erro) { $('#msg').innerHTML = aviso('erro', erro); window.scrollTo(0, 0); return; }
+
+      travarBotao(botao, 'Salvando…');
+      try {
+        const res = await api('novaVersaoReceita', {
+          id_registro: r.id_registro, itens: itens, motivo: motivo, observacao: $('#obs-nv').value, id_cliente: idCliente
+        });
+        toast('Versão ' + (res.receita ? res.receita.versao : '') + ' de ' + r.preparacao + ' salva e em uso.', 'ok');
+        voltar();   // a tela Receitas carrega de novo
+      } catch (e) {
+        destravarBotao(botao);
+        $('#msg').innerHTML = aviso('erro', ehErroDeRede(e) ? 'Sem internet. Tente de novo quando a conexão voltar.' : e.message);
+        window.scrollTo(0, 0);
+      }
+    });
   };
 
   TELAS.historico = async function () {
